@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>iCheck — Accident Reporter</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+:root {
+  --bg-dark:#071528; --bg-card:#0f2b38;
+  --accent:#06b6d4; --accent2:#0ea5a0;
+  --text:#e8f6fb; --muted:#9fb3bf;
+  --radius:12px; --shadow:0 8px 30px rgba(2,6,23,0.6);
+}
+*{box-sizing:border-box;}
+body{margin:0;font-family:Inter,sans-serif;background:linear-gradient(180deg,var(--bg-dark),#0b2432);color:var(--text);}
+.app{max-width:1200px;margin:20px auto;padding:20px;}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-bottom:20px;}
+header .logo{width:64px;height:64px;border-radius:16px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;font-weight:800;color:#022;font-size:24px;box-shadow:var(--shadow);flex-shrink:0;}
+header h1{margin:0;font-size:24px;}
+header p{margin:4px 0 0 0;color:var(--muted);font-size:14px;}
+.grid{display:grid;grid-template-columns:360px 1fr;gap:20px;}
+.card{background:var(--bg-card);padding:20px;border-radius:var(--radius);box-shadow:var(--shadow);}
+label{display:block;margin-top:12px;font-size:14px;color:var(--muted);}
+input,select{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:transparent;color:inherit;font-size:14px;margin-top:4px;}
+.btn{padding:10px 16px;margin-top:10px;border:none;border-radius:10px;cursor:pointer;font-weight:700;background:var(--accent);color:#022;transition:.2s;}
+.btn:hover{transform:translateY(-2px);}
+.btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.2);color:var(--muted);}
+.incidents{display:flex;flex-direction:column;gap:12px;margin-top:12px;}
+.incident{padding:12px;background:rgba(255,255,255,0.02);border-radius:10px;display:flex;align-items:center;justify-content:space-between;}
+.incident .info{flex:1;}
+.incident .info strong{font-size:15px;}
+.incident .info small{display:block;color:var(--muted);font-size:12px;}
+.dot{width:12px;height:12px;border-radius:50%;background:linear-gradient(180deg,#ffb86b,#f97316);margin-right:8px;}
+#map{height:450px;border-radius:12px;margin-top:16px;border:1px solid rgba(255,255,255,0.05);}
+#photoPreview{width:100%;margin-top:8px;border-radius:8px;display:none;}
+.toast{position:fixed;bottom:20px;right:20px;background:rgba(0,0,0,0.8);padding:12px 16px;border-radius:10px;display:none;color:#dff6f9;}
+@media (max-width:900px){.grid{grid-template-columns:1fr;}header{text-align:center;justify-content:center;}#map{height:350px;}}
+@media (max-width:600px){.card{padding:12px;}input,select{font-size:13px;padding:8px;}.btn{font-size:13px;padding:8px 12px;}#map{height:250px;}header h1{font-size:20px;}header p{font-size:12px;}}
+@media (min-width:1600px){.app{max-width:1600px;}.grid{grid-template-columns:400px 1fr; gap:30px;}#map{height:600px;}header h1{font-size:28px;}header p{font-size:16px;}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="logo">iC</div>
+  <div>
+    <h1>iCheck — Accident Reporter</h1>
+    <p>MVP: detect accidents → send report (GPS · plate · owner info)</p>
+  </div>
+</header>
+
+<div class="grid">
+  <aside class="card">
+    <label>Plate</label>
+    <input type="text" id="plateInput" placeholder="RAB 123A"/>
+    <label>Severity</label>
+    <select id="severity">
+      <option value="low">Low</option>
+      <option value="medium">Medium</option>
+      <option value="high">High</option>
+    </select>
+    <label>Owner Name</label>
+    <input type="text" id="ownerName" placeholder="John Doe"/>
+    <label>Owner Phone</label>
+    <input type="text" id="ownerPhone" placeholder="+250788123456"/>
+    <label>Photo</label>
+    <input type="file" id="photoInput" accept="image/*"/>
+    <img id="photoPreview"/>
+    <div style="display:flex;gap:8px;">
+      <button id="simulateAccidentBtn" class="btn">Simulate</button>
+      <button id="clearBtn" class="btn ghost">Clear</button>
+    </div>
+  </aside>
+
+  <main>
+    <div id="map"></div>
+    <div class="card incidents">
+      <h3>Recent Incidents</h3>
+      <div id="incidentList"><div>No incidents yet</div></div>
+    </div>
+  </main>
+</div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([-1.95,30.05],12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+
+const incidents=[];
+const incidentListEl=document.getElementById('incidentList');
+const toast=document.getElementById('toast');
+const markers={};
+
+// Toast
+function showToast(msg){
+  toast.textContent=msg;
+  toast.style.display='block';
+  setTimeout(()=>{toast.style.display='none';},3000);
+}
+
+// Render incidents
+function renderIncidents(){
+  if(!incidents.length){
+    incidentListEl.innerHTML='<div>No incidents yet</div>';
+    return;
+  }
+  incidentListEl.innerHTML=incidents.map(i=>`
+    <div class="incident">
+      <div class="info"><span class="dot"></span><strong>${i.plate}</strong> — ${i.severity} — <small>${i.time}</small><br/>
+      <small>Location: ${i.lat.toFixed(5)}, ${i.lng.toFixed(5)}</small><br/>
+      <small>Owner: ${i.ownerName||'---'} | ${i.ownerPhone||'---'}</small></div>
+    </div>
+  `).join('');
+
+  // Update markers
+  for(let k in markers) map.removeLayer(markers[k]);
+  incidents.forEach(i=>{
+    const m=L.marker([i.lat,i.lng]).addTo(map).bindPopup(`<strong>${i.plate}</strong><br>${i.severity}<br>${i.ownerName||'---'}<br>${i.ownerPhone||'---'}`);
+    markers[i.id]=m;
+  });
+}
+
+// Photo preview
+document.getElementById('photoInput').addEventListener('change',function(e){
+  const file=e.target.files[0];
+  if(file){
+    const reader=new FileReader();
+    reader.onload=function(evt){
+      const img=document.getElementById('photoPreview');
+      img.src=evt.target.result; img.style.display='block';
+    }
+    reader.readAsDataURL(file);
+  }
+});
+
+// Simulate accident
+document.getElementById('simulateAccidentBtn').addEventListener('click',()=>{
+  const plate=document.getElementById('plateInput').value||'RAB 000A';
+  const severity=document.getElementById('severity').value;
+  const ownerName=document.getElementById('ownerName').value||'---';
+  const ownerPhone=document.getElementById('ownerPhone').value||'---';
+  const photo=document.getElementById('photoPreview').src||'';
+  const lat=(-1.95 + Math.random()*0.03);
+  const lng=(30.04 + Math.random()*0.04);
+  const id='inc_'+Date.now();
+  const record={id,plate,severity,ownerName,ownerPhone,photo,lat,lng,time:new Date().toLocaleString()};
+  incidents.unshift(record);
+  renderIncidents();
+  showToast('Simulated accident created');
+});
+
+// Clear
+document.getElementById('clearBtn').addEventListener('click',()=>{
+  incidents.length=0; renderIncidents(); showToast('Cleared incidents');
+});
+</script>
+</body>
+</html>
